@@ -79,12 +79,13 @@ func (s *Store) CreateMarket(ctx context.Context, groupID, userID int64, in NewM
 	if !Allowed(q) {
 		return Market{}, ErrBlocked
 	}
-	now := s.Now()
-	if !in.ClosesAt.After(now) || in.ClosesAt.After(now.AddDate(1, 0, 0)) {
-		return Market{}, ErrInvalidInput
-	}
 	var id int64
 	err = s.tx(ctx, func(tx *sql.Tx) error {
+		now := s.Now()
+		closesAt := in.ClosesAt.UnixMilli()
+		if !in.ClosesAt.After(now) || in.ClosesAt.After(now.AddDate(1, 0, 0)) || closesAt <= now.UnixMilli() {
+			return ErrInvalidInput
+		}
 		if ok, err := memberTx(ctx, tx, groupID, userID); err != nil || !ok {
 			return firstErr(err, ErrNotMember)
 		}
@@ -101,7 +102,7 @@ func (s *Store) CreateMarket(ctx context.Context, groupID, userID int64, in NewM
 			}
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO markets (group_id, creator_id, subject_id, question, b, closes_at, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, groupID, userID, in.SubjectID, q, DefaultB, in.ClosesAt.UnixMilli(), now.UnixMilli())
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, groupID, userID, in.SubjectID, q, DefaultB, closesAt, now.UnixMilli())
 		if err != nil {
 			return err
 		}
