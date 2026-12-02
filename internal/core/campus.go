@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -273,12 +274,13 @@ type ReportedMarket struct {
 }
 
 func (s *Store) Reported(ctx context.Context, groupID int64) ([]ReportedMarket, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT r.market_id, count(*), group_concat(r.reason, ' | ') FROM reports r
+	rows, err := s.db.QueryContext(ctx, `SELECT r.market_id, count(*), json_group_array(r.reason ORDER BY r.id) FROM reports r
 		JOIN markets m ON m.id = r.market_id WHERE m.group_id = ? AND m.status = 'open' GROUP BY r.market_id
 		ORDER BY count(*) DESC`, groupID)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	type row struct {
 		id      int64
 		n       int
@@ -288,19 +290,25 @@ func (s *Store) Reported(ctx context.Context, groupID int64) ([]ReportedMarket, 
 	for rows.Next() {
 		var r row
 		if err := rows.Scan(&r.id, &r.n, &r.reasons); err != nil {
-			rows.Close()
 			return nil, err
 		}
 		list = append(list, r)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := []ReportedMarket{}
 	for _, r := range list {
 		m, err := s.Market(ctx, r.id, 0)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, ReportedMarket{Market: m, Reports: r.n, Reasons: strings.Split(r.reasons, " | ")})
+		var reasons []string
+		if err := json.Unmarshal([]byte(r.reasons), &reasons); err != nil {
+			return nil, err
+		}
+		out = append(out, ReportedMarket{Market: m, Reports: r.n, Reasons: reasons})
 	}
 	return out, nil
 }
